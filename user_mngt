@@ -1,0 +1,37 @@
+#!/bin/bash
+# location: /usr/local/sbin
+# location ref: https://refspecs.linuxfoundation.org/FHS_3.0/fhs/ch04s09.html
+
+
+# Kontroll av argument
+if [ $# -ne 1 ]; then
+    echo "Fel: Ange exakt en CSV-fil som argument." >&2
+    exit 1
+fi
+
+csvfile="$1"
+
+if [ ! -f "$csvfile" ]; then
+    echo "Fel: $csvfile är inte en vanlig fil." >&2
+    exit 2
+fi
+
+# Läs CSV rad för rad
+while IFS=, read -r firstname lastname password operation; do
+
+
+    # Skapa kontonamn: tre första bokstäver i förnamn + efternamn
+    username="${firstname:0:3}${lastname}"
+
+    # Endast add-operationen
+    if [ "$operation" = "add" ]; then
+        if adduser --disabled-password --gecos "" "$username" >/dev/null 2>&1; then
+            echo "Add $username"
+            echo "Add $username" >> "./loggfil.txt"
+        else
+            echo "Fel: Kunde inte skapa användare $username" >&2
+        fi
+    fi
+done < "$csvfile"
+
+echo "Klar"
