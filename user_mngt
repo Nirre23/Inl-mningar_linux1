@@ -1,40 +1,64 @@
 #!/bin/bash
 # location: /usr/local/sbin/user_mngt
-# location ref: https://refspecs.linuxfoundation.org/FHS_3.0/fhs/ch04s09.html
+# location ref: https://refspecs.linuxfoundation.org/FHS_3.0/fhs/ch04s07.html
+# Observera: Skriptet måste köras som root (sudo) för att lyckas med adduser.
 
-# Kontrollera att exakt ett argument (CSV-fil) skickas in
+# Sätt loggfilens sökväg här. Använd en statisk sökväg för enkel inlämning,
+# eller en unik som du hade i mitt tidigare förslag om du testar flera gånger.
+LOGFILE="/var/log/user_mngt_latest.log"
+
+# Skapa en tom loggfil om den inte finns, och rensa den vid start (valfritt, men bra vid test)
+> "$LOGFILE"
+
+
+# --- Kontroll av argument ---
 if [ $# -ne 1 ]; then
-    echo "Fel: Ange exakt en CSV-fil som argument." >&2
-    echo "Användning: $0 <csvfil>" >&2
+    echo "Fel: Ange exakt en sökväg till CSV-filen som argument." >&2
     exit 1
 fi
 
-csvfile="$1"
-logfile="/var/log/user_mngt.log"
+CSVFILE="$1"
 
-# Kontrollera att argumentet är en vanlig fil
-if [ ! -f "$csvfile" ]; then
-    echo "Fel: $csvfile är inte en vanlig fil." >&2
+if [ ! -f "$CSVFILE" ]; then
+    echo "Fel: '$CSVFILE' är inte en vanlig fil eller hittades inte." >&2
     exit 1
 fi
 
-# Läs CSV-fil rad för rad
-while IFS=, read -r firstname lastname password operation
-do
-    # Hoppa över tomma rader
-    [ -z "$firstname" ] && continue
 
-    # Skapa kontonamn: tre första tecken i förnamn + tre första i efternamn
-    username="${firstname:0:3}${lastname:0:3}"
+# --- Huvudlogik: Läs varje rad i CSV-filen ---
+# IFS ställs till ',' för att dela upp fälten korrekt.
+# -r förhindrar att backslash-escape-sekvenser tolkas.
+while IFS=',' read -r firstname lastname password operation; do
 
-    # Endast hantera add-operationer
-    if [ "$operation" = "add" ]; then
-        if adduser --disabled-password --gecos "$firstname $lastname" "$username" >/dev/null 2>&1; then
-            echo "Add $username"
-            echo "$(date '+%F %T') Add $username" >> "$logfile"
+    # Hoppa över tomma rader eller rader som inte har ett förnamn
+    if [ -z "$firstname" ]; then
+        continue
+    fi
+
+    # Kontonamn: de tre första tecknen i förnamn + efternamn
+    # Parameterexplosion: ${firstname:0:3} ger de 3 första tecknen
+    USERNAME="${firstname:0:3}${lastname}"
+
+    # Fältet 'operation' måste vara "add" för att kontot ska skapas
+    if [ "$operation" == "add" ]; then
+
+        # Använd adduser:
+        # --disabled-password: Inget lösenord skapas (krävs)
+        # --gecos "": Lämnar GECOS-fältet tomt
+        # >/dev/null 2>&1: Skickar all utdata (stdout/stderr) från adduser till /dev/null
+        if adduser --disabled-password --gecos "" "$USERNAME" >/dev/null 2>&1; then
+
+            # Vid lyckad add: Skriv "Add kontonamn" till stdout OCH loggfilen
+            echo "Add $USERNAME" | tee -a "$LOGFILE"
+
         else
-            echo "Fel: Kunde inte skapa användare $username." >&2
+            # Vid misslyckad add: Skriv felmeddelande till stderr
+            echo "Fel: Kunde inte skapa användare '$USERNAME'. Kontrollera adduser-loggar." >&2
+            # Notera: Inget loggas till loggfilen vid misslyckande (krav)
         fi
     fi
-done < "$csvfile"
+    # 'remove'-operationer ignoreras automatiskt då de inte matchar if-satsen
+done < "$CSVFILE"
+
+exit 0
 
