@@ -2,36 +2,50 @@
 # location: /usr/local/sbin/user_mngt
 # location ref: https://refspecs.linuxfoundation.org/FHS_3.0/fhs/ch04s09.html
 
-# Kontrollera att exakt ett argument (CSV-fil) skickas in
-if [ $# -ne 1 ]; then
-    echo "Fel: Ange exakt en CSV-fil som argument." >&2
-    echo "Användning: $0 <csvfil>" >&2
+
+# Loggfilens sökväg definieras här. Du kan ändra den vid behov.
+LOGFILE="/var/log/user_mngt_$(date +%Y%m%d_%H%M%S).log"
+
+# --- Argumentvalidering ---
+# Kontrollera att exakt ett argument (filsökväg) angavs
+if [ "$#" -ne 1 ]; then
+    echo "Användning: $0 <sökväg_till_csv-fil>" >&2
     exit 1
 fi
 
-csvfile="$1"
-logfile="/var/log/user_mngt.log"
+CSV_FILE="$1"
 
-# Kontrollera att argumentet är en vanlig fil
-if [ ! -f "$csvfile" ]; then
-    echo "Fel: $csvfile är inte en vanlig fil." >&2
+# Kontrollera att argumentet pekar på en vanlig fil
+if [ ! -f "$CSV_FILE" ]; then
+    echo "Fel: Filen '$CSV_FILE' hittades inte eller är inte en vanlig fil." >&2
     exit 1
 fi
-while IFS=, read -r firstname lastname password operation
-do
-    # Hoppa över tomma rader
-    [ -z "$firstname" ] && continue
 
-    # Skapa kontonamn: tre första tecken i förnamn + efternamn
-    username="${firstname:0:3}${lastname:0:3}"
+# --- Huvudlogik ---
+# Skriptet läser CSV-filen rad för rad
+while IFS=',' read -r firstname lastname password operation; do
+    # Kontrollera om operationen är 'add'
+    if [ "$operation" == "add" ]; then
+        # Skapa kontonamn: de tre första tecknen i förnamn + efternamn
+        # Använder parameter expansion för att få de tre första tecknen
+        username="${firstname:0:3}${lastname}"
 
-    # Endast hantera add-operationer
-    if [ "$operation" = "add" ]; then
-        if adduser --disabled-password --gecos "$firstname $lastname" "$username" >/dev/null 2>&1; then
-            echo "Add $username"
-            echo "$(date '+%F %T') Add $username" >> "$logfile"
+        # Använd 'adduser' för att skapa kontot
+        # --disabled-password: Skapar kontot utan lösenord
+        # --force-badname: Om Ubuntu's adduser har ett strängare namnfilter
+        # --shell /bin/bash: Säkerställer att användaren får en shell
+        if adduser --disabled-password --shell /bin/bash "$username" >/dev/null 2>&1; then
+            # Lyckad 'add': Skriv till stdout OCH loggfilen
+            echo "Add $username" | tee -a "$LOGFILE"
+            # Notera: Lösenordet från CSV-filen ignoreras, vilket uppgiften kräver
         else
-            echo "Fel: Kunde inte skapa användare $username." >&2
+            # Misslyckad 'add': Skriv felmeddelande till stderr
+            # adduser ger ett tydligt felmeddelande till stderr som kan användas.
+            echo "Fel vid skapande av användare '$username'. Kan redan existera." >&2
         fi
     fi
-done < "$csvfile"
+    # 'remove' operationer ignoreras
+done < "$CSV_FILE"
+
+# Skriptet avslutas med framgång om det nått hit
+exit 0
